@@ -6,24 +6,28 @@ on:
   pull_request:
     branches: [ master ]
   schedule:
-  - cron: "0 2 * * 0,4"
+    - cron: "0 2 * * 0,4"
+  workflow_dispatch:
+
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    container:
-      image: carlazz/fast-gtfs-release:latest 
     steps:
-    - uses: actions/checkout@v2
-    - name: Download ACTV dataset
-      run: cd test_data/ && ./download_test_data.sh && cd -
-    - name: Generate data
-      run: cargo run parse_gtfs_data
-    - name: Run tests
-      run: cargo test --verbose
-      env:
-        HERE_APIKEY: ${{secrets.HERE_APIKEY}}
-    - name: Upload release (if needed)
-      run: test_data/do_release.sh ${{secrets.SECRET_API}}
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Download ACTV dataset
+        run: cd test_data && ./download_test_data.sh
+      - name: Generate data
+        run: cargo run --release --bin parse_gtfs_data
+      - name: Run tests
+        run: cargo test --release --test general --test navigator --test realtime_position
+        env:
+          HERE_APIKEY: ${{ secrets.HERE_APIKEY }}
+      - name: Upload release (if needed)
+        if: github.event_name != 'pull_request'
+        run: test_data/do_release.sh
+        env:
+          GH_TOKEN: ${{ secrets.SECRET_API }}

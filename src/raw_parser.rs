@@ -775,25 +775,45 @@ impl RawParser {
             .collect::<Vec<StopWalkTime>>();
 
         println!("Size of walking results: {}", walking_result.len());
-        self.dataset.walk_times = vec![];
+        let mut walk_times = Vec::with_capacity(self.dataset.stops.len());
         for stop in &self.dataset.stops {
             let (inx_nearest, dist_meters) = nearest_point(&stop.stop_pos, &stop_positions);
             if dist_meters > 30.0 {
-                self.dataset.walk_times.push(StopWalkTime {
+                let stop_pt = stop.stop_pos.as_point();
+                let mut near_stops: Vec<StopDistance> = self
+                    .dataset
+                    .get_near_stops(&stop.stop_pos, 15)
+                    .into_iter()
+                    .filter_map(|near_id| {
+                        let d = stop_pt
+                            .geodesic_distance(&self.dataset.stops[near_id].stop_pos.as_point());
+                        if d <= 800.0 {
+                            Some(StopDistance {
+                                stop_id: near_id,
+                                distance_meters: (d * 1.35) as usize,
+                            })
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                near_stops.sort_by_key(|sd| sd.distance_meters);
+                walk_times.push(StopWalkTime {
                     stop_id: stop.stop_id,
-                    ..Default::default()
+                    near_stops,
                 });
                 println!(
                     "Nearest point to {} is too far ({}m). Consider recalculating walk distances",
                     stop.stop_name, dist_meters
                 );
             } else {
-                self.dataset.walk_times.push(StopWalkTime {
+                walk_times.push(StopWalkTime {
                     stop_id: stop.stop_id,
                     ..walking_result[inx_nearest].clone()
                 });
             }
         }
+        self.dataset.walk_times = walk_times;
     }
 }
 

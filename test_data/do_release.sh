@@ -4,35 +4,39 @@
 OUTPUT_FOLDER=gtfs_serialized
 OUTPUT_GTFS_ZIP=${OUTPUT_FOLDER}.zip
 PREVIOUS_RELEASE="old_dataset.zip"
-export GITHUB_TOKEN=$1
-export PATH=/:$PATH # for ghr downloaded in root
+
+if [ -n "$1" ]; then
+  export GH_TOKEN="$1"
+fi
 
 zip_preprocessed_data() {
-  zip -r $OUTPUT_GTFS_ZIP --junk-paths $OUTPUT_FOLDER
+  zip -r "$OUTPUT_GTFS_ZIP" --junk-paths "$OUTPUT_FOLDER"
 }
 
 download_old_gtfs_data_release() {
-  curl -s https://api.github.com/repos/nicomazz/Orari-Autobus-Actv/releases/latest |
-    grep browser_download_url | grep gtfs | cut -d '"' -f 4 | wget -O old_dataset.zip -qi -
-
+  OLD_URL=$(curl -fsSL https://api.github.com/repos/nicomazz/Orari-Autobus-Actv/releases/latest |
+    grep browser_download_url | grep gtfs | cut -d '"' -f 4 | head -n 1)
+  curl -fsSL -o "$PREVIOUS_RELEASE" "$OLD_URL"
 }
 
 do_release() {
   THIS_TAG=$(date +%s%3N)
-  ghr -u nicomazz -r Orari-Autobus-Actv $THIS_TAG $OUTPUT_GTFS_ZIP
+  gh release create "$THIS_TAG" "$OUTPUT_GTFS_ZIP" \
+    --repo nicomazz/Orari-Autobus-Actv \
+    --title "$THIS_TAG" \
+    --notes "Automated ACTV & Alilaguna serialized GTFS dataset"
 }
 
 clean_files() {
-  rm $OUTPUT_GTFS_ZIP $PREVIOUS_RELEASE
+  rm -f "$OUTPUT_GTFS_ZIP" "$PREVIOUS_RELEASE"
 }
-
 
 main() {
   zip_preprocessed_data
   download_old_gtfs_data_release
 
   if cmp -s "$OUTPUT_GTFS_ZIP" "$PREVIOUS_RELEASE"; then
-    printf 'This release is the same as the previous one. Skipping upload.'
+    printf 'This release is the same as the previous one. Skipping upload.\n'
     clean_files
     exit 0
   fi
