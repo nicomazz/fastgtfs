@@ -64,4 +64,51 @@ mod tests {
         }
         assert!(over <= stop_times.stop_times.len() / 2);
     }
+
+    #[test]
+    fn realtime_position_interpolates_from_start_and_handles_trailing_points() {
+        use fastgtfs::gtfs_data::{LatLng, Shape, Stop, StopTime, StopTimes, Trip};
+
+        let mut ds = GtfsData::default();
+        let mut s0 = Stop::default();
+        s0.stop_id = 0;
+        s0.stop_pos = LatLng { lat: 45.0, lng: 12.0 };
+        let mut s1 = Stop::default();
+        s1.stop_id = 1;
+        s1.stop_pos = LatLng { lat: 45.01, lng: 12.0 };
+        ds.stops = vec![s0, s1];
+
+        // Shape has an extra trailing point beyond the last stop.
+        let mut shape = Shape::default();
+        shape.points = vec![
+            LatLng { lat: 45.0, lng: 12.0 },
+            LatLng { lat: 45.01, lng: 12.0 },
+            LatLng { lat: 45.02, lng: 12.0 },
+        ];
+        ds.shapes.push(shape);
+        ds.stop_times.push(StopTimes {
+            stop_times_id: 0,
+            stop_times: vec![
+                StopTime { stop_id: 0, time: 0 },
+                StopTime { stop_id: 1, time: 100 },
+            ],
+        });
+        ds.trips.push(Trip {
+            trip_id: 0,
+            shape_id: 0,
+            stop_times_id: 0,
+            start_time: 1000,
+            ..Default::default()
+        });
+
+        let rt = TripRealTimePositionData::new(&ds, 0);
+        assert_eq!(rt.trip_id(), 0);
+        // Timestamps must be monotonically non-decreasing (no trailing zero).
+        let times = rt.get_time_point_path();
+        assert_eq!(times, vec![1000, 1100, 1100]);
+
+        // Midpoint between point 0 (t=1000) and point 1 (t=1100) must interpolate, not return point 0.
+        let mid = rt.get_position(1050);
+        assert!((mid.lat - 45.005).abs() < 1e-6, "got lat {}", mid.lat);
+    }
 }
