@@ -1,7 +1,6 @@
 #[macro_use]
 extern crate log;
 
-use chrono::NaiveDate;
 use geo::algorithm::contains::Contains;
 use geo::{Coordinate, Rect};
 use log::debug;
@@ -113,23 +112,50 @@ fn test_many_random_navigations(dataset: &GtfsData, from_rect: Rect<f64>, to_rec
     assert!(without_results < total_runs / 2);
 }
 
-fn default_start_time() -> GtfsTime {
-    let start_timestamp = NaiveDate::from_ymd(2020, 8, 30)
-        .and_hms(13, 30, 00)
-        .timestamp();
-    GtfsTime::new_from_timestamp(start_timestamp)
+fn default_start_time(dataset: &GtfsData) -> GtfsTime {
+    let today_noon = GtfsTime::new_from_midnight(13 * 60 * 60 + 30 * 60);
+    let epoch_2000 = GtfsTime::from_date("20000101");
+
+    // Candidate dates: today..today+14 plus the start_date..+6 of each valid service range.
+    let mut candidate_days: Vec<GtfsTime> = (0..14)
+        .map(|d| GtfsTime::new_from_timestamp(today_noon.timestamp() + d * 86_400))
+        .collect();
+    for s in &dataset.services {
+        if s.start_date >= epoch_2000 && s.start_date <= s.end_date {
+            let start_noon = s.start_date.new_replacing_time(13 * 60 * 60 + 30 * 60);
+            for d in 0..7 {
+                candidate_days.push(GtfsTime::new_from_timestamp(
+                    start_noon.timestamp() + d * 86_400,
+                ));
+            }
+        }
+    }
+    candidate_days.sort();
+    candidate_days.dedup();
+
+    candidate_days
+        .into_iter()
+        .max_by_key(|day| {
+            dataset
+                .routes
+                .iter()
+                .filter(|r| dataset.route_active_on_day(r.route_id, day, Some(5 * 3600)))
+                .count()
+        })
+        .unwrap_or(today_noon)
 }
 
 fn navigate(dataset: &GtfsData, from: &LatLng, to: &LatLng) -> Vec<Solution> {
+    let start_time = default_start_time(dataset);
     let params = NavigationParams {
         from: from.clone(),
         to: to.clone(),
         max_changes: 4,
-        start_time: default_start_time(),
+        start_time: start_time.clone(),
         num_solutions_to_find: 3,
     };
     let solutions = RaptorNavigator::navigate_blocking(dataset, params);
-    validate_solutions(&solutions);
+    validate_solutions(&solutions, &start_time);
     solutions
 }
 
@@ -161,10 +187,9 @@ fn spawn_random_navigation(
     solutions
 }
 
-fn validate_solutions(solutions: &[Solution]) {
+fn validate_solutions(solutions: &[Solution], start_time: &GtfsTime) {
     for sol in solutions {
-        let last_time = default_start_time();
-        RaptorNavigator::validate_solution(sol, &last_time);
+        RaptorNavigator::validate_solution(sol, start_time);
     }
 }
 

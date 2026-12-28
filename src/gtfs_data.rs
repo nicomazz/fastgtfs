@@ -1,8 +1,7 @@
 extern crate flexbuffers;
 extern crate serde;
 
-use cached::{proc_macro::cached, SizedCache};
-use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Timelike, Utc};
 use geo::algorithm::euclidean_distance::EuclideanDistance;
 use geo::algorithm::geodesic_distance::GeodesicDistance;
 use geo::{Coordinate, Point};
@@ -167,40 +166,59 @@ impl GtfsData {
         let trip_duration = stop_times.stop_times.last().unwrap().time;
         (trip.start_time, trip.start_time + trip_duration)
     }
-    /// returns true if this trip is active within `[time, time + within_hours]`,
-    /// taking care of the service and its exceptions
+    fn is_service_active_on_day(&self, service: &Service, day: &GtfsTime) -> bool {
+        for exception in &service.exceptions {
+            if exception.date.is_same_day(day) {
+                return exception.running;
+            }
+        }
+        let day_midnight = day.new_replacing_time(0);
+        if day_midnight < service.start_date || day_midnight > service.end_date {
+            return false;
+        }
+        service.days[day.day_of_week() as usize]
+    }
+
+    /// returns true if this trip is active within `[time, time + within_seconds]`,
+    /// taking care of the service date range, exceptions, and post-midnight spillover.
     pub fn is_trip_active_on_time(
         &self,
         trip: &Trip,
         time: &GtfsTime,
         within_seconds: Option<i64>,
     ) -> bool {
-        if trip.service_id.is_none() {
-            error!("Trip without service id! {}", trip.trip_short_name);
+        let service_id = match trip.service_id {
+            Some(id) => id,
+            None => {
+                error!("Trip without service id! {}", trip.trip_short_name);
+                return true;
+            }
+        };
+        let seconds_in_day = 24 * 60 * 60;
+        let within_seconds = within_seconds.unwrap_or(seconds_in_day);
+        let target_time = time.since_midnight() as i64;
+        let (_, arrival_time) = self.get_trip_departure_arrival_times(trip);
+        let service = self.get_service(service_id);
+
+        if trip.start_time <= target_time + within_seconds
+            && arrival_time >= target_time
+            && self.is_service_active_on_day(service, time)
+        {
             return true;
         }
-        let seconds_in_h = 60 * 60;
-        let within_seconds = within_seconds.unwrap_or(24 * seconds_in_h);
-        let target_time = time.since_midnight() as i64;
 
-        // It starts after our window.
-        if trip.start_time > target_time + within_seconds {
-            return false;
-        }
-        let (_, arrival_time) = self.get_trip_departure_arrival_times(trip);
-        // It finishes before our window.
-        if arrival_time < target_time {
-            return false;
-        }
-
-        let service = self.get_service(trip.service_id.unwrap());
-
-        for exception in &service.exceptions {
-            if exception.date.is_same_day(&time) {
-                return exception.running;
+        // Handle GTFS trips running past midnight (>= 24:00:00) from the previous service day.
+        if arrival_time >= seconds_in_day {
+            let prev_target = target_time + seconds_in_day;
+            if trip.start_time <= prev_target + within_seconds && arrival_time >= prev_target {
+                let prev_day = GtfsTime::new_from_timestamp(time.timestamp() - seconds_in_day);
+                if self.is_service_active_on_day(service, &prev_day) {
+                    return true;
+                }
             }
         }
-        service.days[time.day_of_week() as usize]
+
+        false
     }
 
     /// Returns true if `route_id` has at least one actrive trip on `[day, day + within_seconds]`
@@ -351,19 +369,27 @@ fn nearest_index(points: &[LatLng], target: &LatLng) -> usize {
         .unwrap_or_else(|| 0)
 }
 
-#[cached(
-    type = "SizedCache<(u64,u64, usize), Vec<usize>>",
-    create = "{ SizedCache::with_size(5000) }",
-    convert = r#"{ ((pos.lat * 1000.0) as u64 , (pos.lng * 1000.0) as u64,number) }"#
-)]
 pub fn near_stops(pos: &LatLng, number: usize, stops: &[Stop]) -> Vec<usize> {
+    if number == 0 || stops.is_empty() {
+        return vec![];
+    }
     let coord = pos.as_point();
-    stops
+    let mut ranked: Vec<(i64, usize)> = stops
         .iter()
-        .sorted_by_key(|stop| (stop.stop_pos.as_point().euclidean_distance(&coord) * 1000.0) as i64)
-        .take(number)
-        .map(|stop| stop.stop_id)
-        .collect::<Vec<usize>>()
+        .map(|stop| {
+            (
+                (stop.stop_pos.as_point().euclidean_distance(&coord) * 1_000_000.0) as i64,
+                stop.stop_id,
+            )
+        })
+        .collect();
+    let k = number.min(ranked.len());
+    if k < ranked.len() {
+        ranked.select_nth_unstable_by_key(k, |&(dist, _)| dist);
+        ranked.truncate(k);
+    }
+    ranked.sort_unstable_by_key(|&(dist, _)| dist);
+    ranked.into_iter().map(|(_, id)| id).collect()
 }
 
 /// contains a list of stops, and the time for each in seconds (the first has always time 0)
@@ -455,7 +481,11 @@ impl GtfsTime {
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap()
             .as_secs() as i64;
-        let sec_since_midnight = Utc.timestamp(ts as i64, 0).num_seconds_from_midnight() as i64;
+        let sec_since_midnight = Utc
+            .timestamp_opt(ts, 0)
+            .single()
+            .unwrap()
+            .num_seconds_from_midnight() as i64;
         let last_midnight = ts - sec_since_midnight;
 
         GtfsTime {
@@ -478,11 +508,8 @@ impl GtfsTime {
 
     pub fn from_date(yyyymmdd: &str) -> GtfsTime {
         let date = NaiveDate::parse_from_str(yyyymmdd, "%Y%m%d")
-            .expect(&format!("Invalid date: {}", yyyymmdd));
-        let date = Utc
-            .from_utc_date(&date)
-            .and_time(NaiveTime::from_hms(0, 0, 0))
-            .unwrap();
+            .unwrap_or_else(|_| panic!("Invalid date: {}", yyyymmdd));
+        let date = date.and_hms_opt(0, 0, 0).unwrap().and_utc();
         GtfsTime::new_from_timestamp(date.timestamp())
     }
 
@@ -496,7 +523,7 @@ impl GtfsTime {
         self
     }
     fn date_time(&self) -> DateTime<Utc> {
-        Utc.timestamp(self.timestamp, 0)
+        Utc.timestamp_opt(self.timestamp, 0).single().unwrap()
     }
     pub fn is_same_day(&self, other: &GtfsTime) -> bool {
         self.date_time().num_days_from_ce() == other.date_time().num_days_from_ce()
@@ -527,8 +554,7 @@ impl GtfsTime {
 
 impl fmt::Display for GtfsTime {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let t = Utc.timestamp(self.timestamp as i64, 0);
-        write!(f, "{}", t.to_rfc2822())
+        write!(f, "{}", self.date_time().to_rfc2822())
     }
 }
 
