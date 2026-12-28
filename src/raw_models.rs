@@ -2,6 +2,7 @@ use std::fs::File;
 use std::io::Error;
 use std::path::Path;
 
+use log::warn;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize, Default)]
@@ -16,28 +17,8 @@ pub struct RawAgency {
     pub agency_fare_url: String,
 }
 
-#[derive(Debug, Deserialize, Default)]
-#[serde(default)]
-pub struct RawCalendar {
-    pub service_id: String,
-    pub monday: String,
-    pub tuesday: String,
-    pub wednesday: String,
-    pub thursday: String,
-    pub friday: String,
-    pub saturday: String,
-    pub sunday: String,
-    pub start_date: String,
-    pub end_date: String,
-}
-
-#[derive(Debug, Deserialize, Default)]
-#[serde(default)]
-pub struct RawCalendarDates {
-    pub service_id: String,
-    pub date: String,
-    pub exception_type: String,
-}
+pub type RawCalendar = RawService;
+pub type RawCalendarDates = RawServiceException;
 
 #[derive(Debug, Deserialize, Default)]
 #[serde(default)]
@@ -132,9 +113,21 @@ pub struct RawServiceException {
 }
 
 pub fn parse_gtfs<T: for<'de> serde::Deserialize<'de>>(path: &Path) -> Result<Vec<T>, Error> {
-    let file = File::open(&path)?;
-    Ok(csv::Reader::from_reader(file)
-        .deserialize()
-        .filter_map(Result::ok)
-        .collect::<Vec<T>>())
+    let file = File::open(path)?;
+    let mut rows = Vec::new();
+    let mut dropped = 0usize;
+    for result in csv::Reader::from_reader(file).deserialize() {
+        match result {
+            Ok(row) => rows.push(row),
+            Err(_) => dropped += 1,
+        }
+    }
+    if dropped > 0 {
+        warn!(
+            "Dropped {} malformed CSV rows while parsing {}",
+            dropped,
+            path.display()
+        );
+    }
+    Ok(rows)
 }
