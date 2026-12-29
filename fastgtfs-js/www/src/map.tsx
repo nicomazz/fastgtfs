@@ -1,4 +1,5 @@
-import H from '@here/maps-api-for-javascript';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import React, { MutableRefObject, useEffect, useRef } from 'react';
 import { updateTripsPosition } from './utils/public_network_simulator';
 import { TripHandler } from './utils/trip_in_map_handler';
@@ -13,68 +14,67 @@ type Props = {
 };
 
 export default function Map({ tripIds, navigationSolutions, onTapCallback }: Props) {
-    const mapContainer = useRef(null);
-    const map: MutableRefObject<H.Map> = useRef(null);
-    const shapesOnMap: MutableRefObject<H.map.Polyline[]> = useRef(null);
-    const timeoutId = useRef(null);
+    const mapContainer = useRef<HTMLDivElement | null>(null);
+    const map: MutableRefObject<L.Map | null> = useRef(null);
+    const shapesOnMap: MutableRefObject<L.Polyline[] | null> = useRef(null);
+    const timeoutId = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const onTapRef = useRef(onTapCallback);
+    onTapRef.current = onTapCallback;
 
     useEffect(() => {
-        if (map.current) return;
+        if (map.current || !mapContainer.current) return;
 
-        const platform = new H.service.Platform({
-            // Restricted to my domains.
-            apikey: 'lSmaxWFxzCua1173HK9LjXtKyu9XM0shmej95n2qSyE',
-        });
-        const layers = platform.createDefaultLayers();
-        const hereMap = new H.Map(mapContainer.current, layers.vector.normal.map, {
-            pixelRatio: window.devicePixelRatio,
-            center: { lat: 45.440847, lng: 12.315515 },
+        const leafletMap = L.map(mapContainer.current, {
+            center: [45.440847, 12.315515],
             zoom: 12,
         });
-        window.addEventListener('resize', () => hereMap.getViewPort().resize());
-        hereMap.addEventListener('tap', onTap);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '&copy; OpenStreetMap contributors',
+            maxZoom: 19,
+        }).addTo(leafletMap);
 
-        const behavior = new H.mapevents.Behavior(new H.mapevents.MapEvents(hereMap));
+        leafletMap.on('click', (evt: L.LeafletMouseEvent) => {
+            onTapRef.current(new LatLng(evt.latlng.lat, evt.latlng.lng));
+        });
 
-        map.current = hereMap;
-    });
-
-    function onTap(evt: H.mapevents.Event) {
-        // calculate infobubble position from the cursor screen coordinates
-        // destructure svt current point x and y
-        const { viewportX: x, viewportY: y } = evt.currentPointer;
-        const position = map.current.screenToGeo(x,y);
-        const latlng = new LatLng(position.lat, position.lng);
-        onTapCallback(latlng);
-    }
-
+        map.current = leafletMap;
+        return () => {
+            leafletMap.remove();
+            map.current = null;
+        };
+    }, []);
 
     useEffect(() => {
         if (tripIds == null || map.current == null) return;
-        console.log('Adding trips');
-        const tripHandlers = tripIds.map((t: number) => new TripHandler(t, map.current));
+        console.log('Adding trips:', tripIds.length);
+        const currentMap = map.current;
+        const tripHandlers = tripIds.map((t: number) => new TripHandler(t, currentMap));
         timeoutId.current = scheduleUpdateTripsPosition(tripHandlers);
         return () => {
             console.log('Removing trips from map');
-            clearTimeout(timeoutId.current);
+            if (timeoutId.current) {
+                clearTimeout(timeoutId.current);
+            }
             tripHandlers.forEach((th) => th.removeFromMap());
         };
     }, [tripIds]);
 
     useEffect(() => {
-        if (navigationSolutions == null || navigationSolutions.length == 0) {
+        if (navigationSolutions == null || navigationSolutions.length == 0 || map.current == null) {
             return;
         }
-        // Let's just show the first one for now (..and maybe forever?)
+        const currentMap = map.current;
         const firstSolution = navigationSolutions[0];
-        shapesOnMap.current = addSolutionToMap(firstSolution, map.current);
+        shapesOnMap.current = addSolutionToMap(firstSolution, currentMap);
         return () => {
-            map.current.removeObjects(shapesOnMap.current);
+            if (shapesOnMap.current) {
+                shapesOnMap.current.forEach((poly) => poly.remove());
+            }
             shapesOnMap.current = null;
         };
     }, [navigationSolutions]);
 
-   function scheduleUpdateTripsPosition(handlers: TripHandler[]) {
+    function scheduleUpdateTripsPosition(handlers: TripHandler[]) {
         return setTimeout(() => {
             console.log("Updating trips' position on map");
             updateTripsPosition(handlers);

@@ -6,19 +6,32 @@ import Navigator from './navigator';
 
 export default function MainScreen() {
     const [dataLoaded, setDataLoaded] = useState(false);
+    const [loadError, setLoadError] = useState<string | null>(null);
     const [value, setValue] = useState(1);
 
     useEffect(() => {
+        let cancelled = false;
         async function downloadDataAndParse() {
-            if (dataLoaded) return;
-            console.log('Downloaded data and parsing');
-            const file_url = `${window.location.href}/gtfs_serialized.zip`;
-            await wasm.download_and_parse(file_url);
-            setDataLoaded(true);
+            try {
+                const fileUrl = new URL('gtfs_serialized.zip', window.location.href).toString();
+                console.log('Downloading and parsing GTFS data from', fileUrl);
+                await wasm.download_and_parse(fileUrl);
+                if (!cancelled) {
+                    setDataLoaded(true);
+                }
+            } catch (err) {
+                console.error('Failed to load GTFS WASM data:', err);
+                if (!cancelled) {
+                    setLoadError(String(err));
+                }
+            }
         }
 
-        downloadDataAndParse().then((r) => 'Data loaded successfully!');
-    });
+        downloadDataAndParse();
+        return () => {
+            cancelled = true;
+        };
+    }, []);
 
     const handleChange = (event: React.SyntheticEvent, newValue: number) => {
         setValue(newValue);
@@ -48,7 +61,13 @@ export default function MainScreen() {
                     <Tab label="Navigator" />
                 </Tabs>
             </AppBar>
-            {!dataLoaded ? 'Loading Wasm data' : value == 0 ? <Simulation /> : <Navigator />}
+            {loadError
+                ? `Failed to load Wasm data: ${loadError}`
+                : !dataLoaded
+                ? 'Loading Wasm data...'
+                : value == 0
+                ? <Simulation />
+                : <Navigator />}
         </Box>
     );
 }

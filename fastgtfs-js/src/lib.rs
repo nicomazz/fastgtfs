@@ -33,7 +33,7 @@ extern "C" {
 #[wasm_bindgen]
 pub async fn download_and_parse(file_url: String) {
     set_panic_hook();
-    log::set_logger(&DEFAULT_LOGGER).unwrap();
+    let _ = log::set_logger(&DEFAULT_LOGGER);
     log::set_max_level(log::LevelFilter::Trace);
 
     trace!("downloading and parsing data");
