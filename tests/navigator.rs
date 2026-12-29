@@ -94,7 +94,7 @@ mod tests {
     }
 
     #[test]
-    fn test_expired_date_returns_no_solutions_on_real_data() {
+    fn test_stale_date_still_navigates_on_real_data() {
         init();
         let dataset = get_dataset();
 
@@ -106,20 +106,21 @@ mod tests {
             lat: 45.459_262_090_230_05,
             lng: 12.212_569_713_592_53,
         };
-        let expired = GtfsTime::from_date("20200830").new_replacing_time(13 * 3600 + 30 * 60);
+        // Searching with a date outside the feed's start_date..=end_date should still work
+        // by day-of-week so offline/old datasets keep navigating.
+        let stale_date = GtfsTime::from_date("20200830").new_replacing_time(13 * 3600 + 30 * 60);
         let params = NavigationParams {
             from: venice,
             to: nave_de_vero,
             max_changes: 4,
-            start_time: expired,
+            start_time: stale_date.clone(),
             num_solutions_to_find: 3,
         };
         let solutions = RaptorNavigator::navigate_blocking(&dataset, params);
-        assert!(
-            solutions.is_empty(),
-            "Expected no solutions for expired 2020-08-30 date, got {}",
-            solutions.len()
-        );
+        assert_eq!(solutions.len(), 3);
+        for sol in &solutions {
+            assert!(sol.start_time().is_same_day(&stale_date));
+        }
     }
 
     #[test]

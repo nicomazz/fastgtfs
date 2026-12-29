@@ -172,15 +172,13 @@ impl GtfsData {
                 return exception.running;
             }
         }
-        let day_midnight = day.new_replacing_time(0);
-        if day_midnight < service.start_date || day_midnight > service.end_date {
-            return false;
-        }
+        // Intentionally ignore service.start_date..=service.end_date so stale/offline datasets
+        // and early-published ACTV feeds still navigate by day of week.
         service.days[day.day_of_week() as usize]
     }
 
     /// returns true if this trip is active within `[time, time + within_seconds]`,
-    /// taking care of the service date range, exceptions, and post-midnight spillover.
+    /// taking care of the service exceptions, day of week, and post-midnight spillover.
     pub fn is_trip_active_on_time(
         &self,
         trip: &Trip,

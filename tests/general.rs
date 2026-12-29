@@ -42,7 +42,7 @@ fn test_gtfs_time() {
 }
 
 #[test]
-fn test_service_date_bounds_and_post_midnight() {
+fn test_service_exceptions_and_post_midnight() {
     use fastgtfs::gtfs_data::{
         GtfsData, Service, ServiceException, StopTime, StopTimes, Trip,
     };
@@ -55,7 +55,7 @@ fn test_service_date_bounds_and_post_midnight() {
             StopTime { stop_id: 1, time: 1800 },
         ],
     });
-    // Service active Mon-Sun only from 2026-06-01 to 2026-06-30, with 2026-06-15 removed.
+    // Service active Mon-Sun (2026-06-01..2026-06-30), with 2026-06-15 removed.
     ds.services.push(Service {
         service_id: 0,
         days: vec![true; 7],
@@ -84,13 +84,12 @@ fn test_service_date_bounds_and_post_midnight() {
     });
 
     let in_range = GtfsTime::from_date("20260610").new_replacing_time(9 * 3600);
-    let before_range = GtfsTime::from_date("20260531").new_replacing_time(9 * 3600);
-    let after_range = GtfsTime::from_date("20260701").new_replacing_time(9 * 3600);
+    let stale_date = GtfsTime::from_date("20200830").new_replacing_time(9 * 3600);
     let excluded_day = GtfsTime::from_date("20260615").new_replacing_time(9 * 3600);
 
     assert!(ds.is_trip_id_active_on_time(0, &in_range, Some(7200)));
-    assert!(!ds.is_trip_id_active_on_time(0, &before_range, Some(7200)));
-    assert!(!ds.is_trip_id_active_on_time(0, &after_range, Some(7200)));
+    // Out-of-range dates intentionally still match by day-of-week so old datasets keep working.
+    assert!(ds.is_trip_id_active_on_time(0, &stale_date, Some(7200)));
     assert!(!ds.is_trip_id_active_on_time(0, &excluded_day, Some(7200)));
 
     // 00:10 on 2026-07-01 should see the 24:15 trip from previous active day 2026-06-30.
