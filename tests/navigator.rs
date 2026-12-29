@@ -92,6 +92,151 @@ mod tests {
             assert!(venice_rect.contains(&random_point.as_point()));
         })
     }
+
+    #[test]
+    fn test_expired_date_returns_no_solutions_on_real_data() {
+        init();
+        let dataset = get_dataset();
+
+        let venice = LatLng {
+            lat: 45.437_771_117_019_466,
+            lng: 12.318_656_444_549_56,
+        };
+        let nave_de_vero = LatLng {
+            lat: 45.459_262_090_230_05,
+            lng: 12.212_569_713_592_53,
+        };
+        let expired = GtfsTime::from_date("20200830").new_replacing_time(13 * 3600 + 30 * 60);
+        let params = NavigationParams {
+            from: venice,
+            to: nave_de_vero,
+            max_changes: 4,
+            start_time: expired,
+            num_solutions_to_find: 3,
+        };
+        let solutions = RaptorNavigator::navigate_blocking(&dataset, params);
+        assert!(
+            solutions.is_empty(),
+            "Expected no solutions for expired 2020-08-30 date, got {}",
+            solutions.len()
+        );
+    }
+
+    #[test]
+    fn test_solution_timestamps_match_searched_date_on_real_data() {
+        init();
+        let dataset = get_dataset();
+        let start_time = default_start_time(&dataset);
+
+        let venice = LatLng {
+            lat: 45.437_771_117_019_466,
+            lng: 12.318_656_444_549_56,
+        };
+        let nave_de_vero = LatLng {
+            lat: 45.459_262_090_230_05,
+            lng: 12.212_569_713_592_53,
+        };
+        let params = NavigationParams {
+            from: venice,
+            to: nave_de_vero,
+            max_changes: 4,
+            start_time: start_time.clone(),
+            num_solutions_to_find: 3,
+        };
+        let solutions = RaptorNavigator::navigate_blocking(&dataset, params);
+        assert_eq!(solutions.len(), 3);
+        for sol in &solutions {
+            assert!(
+                sol.start_time().is_same_day(&start_time),
+                "Expected solution start {} on searched day {}",
+                sol.start_time(),
+                start_time
+            );
+            assert!(sol.start_time() >= start_time);
+            assert!(sol.start_time() <= sol.end_time());
+            assert!(sol.duration_seconds() > 0);
+        }
+    }
+
+    #[test]
+    fn test_near_stops_exact_across_all_real_stops() {
+        let dataset = get_dataset();
+        assert!(!dataset.stops.is_empty());
+        for stop in &dataset.stops {
+            let nearest = dataset.get_near_stops(&stop.stop_pos, 1);
+            assert_eq!(nearest.len(), 1);
+            let matched = dataset.get_stop(nearest[0]);
+            let dist = stop.stop_pos.distance_meters(&matched.stop_pos);
+            assert_eq!(
+                dist, 0,
+                "Stop {} ({}) matched {} ({}) at {}m",
+                stop.stop_id, stop.stop_name, matched.stop_id, matched.stop_name, dist
+            );
+        }
+    }
+
+    #[test]
+    fn test_post_midnight_real_trips_active_next_morning() {
+        let dataset = get_dataset();
+        let seconds_in_day = 24 * 60 * 60;
+        let mut checked = 0usize;
+
+        for trip in &dataset.trips {
+            let (_, arrival) = dataset.get_trip_departure_arrival_times(trip);
+            if arrival <= seconds_in_day + 60 {
+                continue;
+            }
+            let Some(service_id) = trip.service_id else {
+                continue;
+            };
+            let service = dataset.get_service(service_id);
+            let epoch_2000 = GtfsTime::from_date("20000101");
+            if service.start_date < epoch_2000 || service.start_date > service.end_date {
+                continue;
+            }
+
+            // Find an active service day (not excluded by calendar_dates).
+            let mut active_day = None;
+            let mut d = service.start_date.clone();
+            for _ in 0..14 {
+                if d > service.end_date {
+                    break;
+                }
+                let excluded = service
+                    .exceptions
+                    .iter()
+                    .any(|e| e.date.is_same_day(&d) && !e.running);
+                if !excluded && service.days[d.day_of_week() as usize] {
+                    active_day = Some(d);
+                    break;
+                }
+                d.add_seconds(seconds_in_day as u64);
+            }
+
+            if let Some(day) = active_day {
+                let next_morning_sec = (arrival - seconds_in_day - 30).max(0);
+                let query_time = GtfsTime::new_from_timestamp(
+                    day.timestamp() + seconds_in_day + next_morning_sec,
+                );
+                assert!(
+                    dataset.is_trip_active_on_time(trip, &query_time, Some(300)),
+                    "Expected post-midnight trip {} (start={}, arr={}) to be active at {}",
+                    trip.trip_id,
+                    trip.start_time,
+                    arrival,
+                    query_time
+                );
+                checked += 1;
+                if checked >= 20 {
+                    break;
+                }
+            }
+        }
+        assert!(
+            checked > 0,
+            "Expected at least one post-midnight trip in live ACTV/Alilaguna feeds"
+        );
+    }
 }
 
 fn get_dataset() -> GtfsData {
