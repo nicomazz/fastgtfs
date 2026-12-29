@@ -44,17 +44,32 @@ mod tests {
                 let timetable = timetable.unwrap();
 
                 let direction = timetable.direction;
-                let sorted_stops = timetable.stops;
-                let route_stop_times = route
+                let dir_trips: Vec<usize> = route
                     .trips
                     .iter()
-                    .filter(|&&t| {
+                    .copied()
+                    .filter(|&t| {
                         ds.get_trip(t).direction_id.parse::<i8>().ok() == Some(direction)
                     })
+                    .collect();
+                let route_stop_times = dir_trips
+                    .iter()
                     .map(|&t| ds.get_trip(t).stop_times_id)
                     .unique()
                     .map(|st| &ds.get_stop_times(st).stop_times)
                     .collect_vec();
+
+                // Verify get_column populates every stop for a real trip in this direction.
+                let sample_trip = dir_trips[0];
+                let col = timetable.get_column(&ds, sample_trip);
+                assert_eq!(col.len(), timetable.stops.len());
+                let sample_len = ds
+                    .get_stop_times(ds.get_trip(sample_trip).stop_times_id)
+                    .stop_times
+                    .len();
+                assert_eq!(col.iter().filter(|t| t.is_some()).count(), sample_len);
+
+                let sorted_stops = timetable.stops;
 
                 // The result should contains all the stops of the longest trip.
                 let max_trip_len = route_stop_times.iter().map(|st| st.len()).max().unwrap();

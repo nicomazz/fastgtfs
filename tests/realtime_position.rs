@@ -7,7 +7,6 @@ mod tests {
     use fastgtfs::test_utils::get_test_paths;
 
     use fastgtfs::realtime_position::TripRealTimePositionData;
-    use itertools::Itertools;
     use rayon::iter::IntoParallelRefIterator;
     use rayon::iter::ParallelIterator;
 
@@ -29,13 +28,19 @@ mod tests {
         let dataset = RawParser::read_preprocessed_data_from_default();
         println!("All data readed");
 
-        dataset
-            .trips
-            .iter()
-            .take(1000)
-            .collect_vec()
+        // Test first 1000 trips plus at least one trip from every route across all feeds.
+        let mut trip_ids: Vec<TripId> = dataset.trips.iter().take(1000).map(|t| t.trip_id).collect();
+        for route in &dataset.routes {
+            if let Some(&t_id) = route.trips.first() {
+                trip_ids.push(t_id);
+            }
+        }
+        trip_ids.sort_unstable();
+        trip_ids.dedup();
+
+        trip_ids
             .par_iter()
-            .for_each(|t| verify_realtime_position_for_trip_id(&dataset, t.trip_id));
+            .for_each(|&t_id| verify_realtime_position_for_trip_id(&dataset, t_id));
     }
 
     fn verify_realtime_position_for_trip_id(ds: &GtfsData, trip_id: TripId) {
@@ -43,6 +48,16 @@ mod tests {
         let shape = ds.get_shape(trip.shape_id);
         let realtime_handler = TripRealTimePositionData::new(&ds, trip_id);
         let stop_times = ds.get_stop_times(trip.stop_times_id);
+
+        assert_eq!(realtime_handler.trip_id(), trip_id);
+
+        let time_path = realtime_handler.get_time_point_path();
+        assert_eq!(time_path.len(), shape.points.len());
+        assert!(
+            time_path.windows(2).all(|w| w[0] <= w[1]),
+            "Non-monotonic time_at_shape_point for trip {}",
+            trip_id
+        );
 
         let start_pos = realtime_handler.get_position(0);
         let end_pos = realtime_handler.get_position(60 * 60 * 24 * 2);
