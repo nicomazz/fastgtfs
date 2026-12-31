@@ -1,7 +1,6 @@
 #[macro_use]
 extern crate log;
 
-use chrono::NaiveDate;
 use geo::algorithm::contains::Contains;
 use geo::{Coordinate, Rect};
 use log::debug;
@@ -93,6 +92,152 @@ mod tests {
             assert!(venice_rect.contains(&random_point.as_point()));
         })
     }
+
+    #[test]
+    fn test_stale_date_still_navigates_on_real_data() {
+        init();
+        let dataset = get_dataset();
+
+        let venice = LatLng {
+            lat: 45.437_771_117_019_466,
+            lng: 12.318_656_444_549_56,
+        };
+        let nave_de_vero = LatLng {
+            lat: 45.459_262_090_230_05,
+            lng: 12.212_569_713_592_53,
+        };
+        // Searching with a date outside the feed's start_date..=end_date should still work
+        // by day-of-week so offline/old datasets keep navigating.
+        let stale_date = GtfsTime::from_date("20200830").new_replacing_time(13 * 3600 + 30 * 60);
+        let params = NavigationParams {
+            from: venice,
+            to: nave_de_vero,
+            max_changes: 4,
+            start_time: stale_date.clone(),
+            num_solutions_to_find: 3,
+        };
+        let solutions = RaptorNavigator::navigate_blocking(&dataset, params);
+        assert_eq!(solutions.len(), 3);
+        for sol in &solutions {
+            assert!(sol.start_time().is_same_day(&stale_date));
+        }
+    }
+
+    #[test]
+    fn test_solution_timestamps_match_searched_date_on_real_data() {
+        init();
+        let dataset = get_dataset();
+        let start_time = default_start_time(&dataset);
+
+        let venice = LatLng {
+            lat: 45.437_771_117_019_466,
+            lng: 12.318_656_444_549_56,
+        };
+        let nave_de_vero = LatLng {
+            lat: 45.459_262_090_230_05,
+            lng: 12.212_569_713_592_53,
+        };
+        let params = NavigationParams {
+            from: venice,
+            to: nave_de_vero,
+            max_changes: 4,
+            start_time: start_time.clone(),
+            num_solutions_to_find: 3,
+        };
+        let solutions = RaptorNavigator::navigate_blocking(&dataset, params);
+        assert_eq!(solutions.len(), 3);
+        for sol in &solutions {
+            assert!(
+                sol.start_time().is_same_day(&start_time),
+                "Expected solution start {} on searched day {}",
+                sol.start_time(),
+                start_time
+            );
+            assert!(sol.start_time() >= start_time);
+            assert!(sol.start_time() <= sol.end_time());
+            assert!(sol.duration_seconds() > 0);
+        }
+    }
+
+    #[test]
+    fn test_near_stops_exact_across_all_real_stops() {
+        let dataset = get_dataset();
+        assert!(!dataset.stops.is_empty());
+        for stop in &dataset.stops {
+            let nearest = dataset.get_near_stops(&stop.stop_pos, 1);
+            assert_eq!(nearest.len(), 1);
+            let matched = dataset.get_stop(nearest[0]);
+            let dist = stop.stop_pos.distance_meters(&matched.stop_pos);
+            assert_eq!(
+                dist, 0,
+                "Stop {} ({}) matched {} ({}) at {}m",
+                stop.stop_id, stop.stop_name, matched.stop_id, matched.stop_name, dist
+            );
+        }
+    }
+
+    #[test]
+    fn test_post_midnight_real_trips_active_next_morning() {
+        let dataset = get_dataset();
+        let seconds_in_day = 24 * 60 * 60;
+        let mut checked = 0usize;
+
+        for trip in &dataset.trips {
+            let (_, arrival) = dataset.get_trip_departure_arrival_times(trip);
+            if arrival <= seconds_in_day + 60 {
+                continue;
+            }
+            let Some(service_id) = trip.service_id else {
+                continue;
+            };
+            let service = dataset.get_service(service_id);
+            let epoch_2000 = GtfsTime::from_date("20000101");
+            if service.start_date < epoch_2000 || service.start_date > service.end_date {
+                continue;
+            }
+
+            // Find an active service day (not excluded by calendar_dates).
+            let mut active_day = None;
+            let mut d = service.start_date.clone();
+            for _ in 0..14 {
+                if d > service.end_date {
+                    break;
+                }
+                let excluded = service
+                    .exceptions
+                    .iter()
+                    .any(|e| e.date.is_same_day(&d) && !e.running);
+                if !excluded && service.days[d.day_of_week() as usize] {
+                    active_day = Some(d);
+                    break;
+                }
+                d.add_seconds(seconds_in_day as u64);
+            }
+
+            if let Some(day) = active_day {
+                let next_morning_sec = (arrival - seconds_in_day - 30).max(0);
+                let query_time = GtfsTime::new_from_timestamp(
+                    day.timestamp() + seconds_in_day + next_morning_sec,
+                );
+                assert!(
+                    dataset.is_trip_active_on_time(trip, &query_time, Some(300)),
+                    "Expected post-midnight trip {} (start={}, arr={}) to be active at {}",
+                    trip.trip_id,
+                    trip.start_time,
+                    arrival,
+                    query_time
+                );
+                checked += 1;
+                if checked >= 20 {
+                    break;
+                }
+            }
+        }
+        assert!(
+            checked > 0,
+            "Expected at least one post-midnight trip in live ACTV/Alilaguna feeds"
+        );
+    }
 }
 
 fn get_dataset() -> GtfsData {
@@ -113,23 +258,50 @@ fn test_many_random_navigations(dataset: &GtfsData, from_rect: Rect<f64>, to_rec
     assert!(without_results < total_runs / 2);
 }
 
-fn default_start_time() -> GtfsTime {
-    let start_timestamp = NaiveDate::from_ymd(2020, 8, 30)
-        .and_hms(13, 30, 00)
-        .timestamp();
-    GtfsTime::new_from_timestamp(start_timestamp)
+fn default_start_time(dataset: &GtfsData) -> GtfsTime {
+    let today_noon = GtfsTime::new_from_midnight(13 * 60 * 60 + 30 * 60);
+    let epoch_2000 = GtfsTime::from_date("20000101");
+
+    // Candidate dates: today..today+14 plus the start_date..+6 of each valid service range.
+    let mut candidate_days: Vec<GtfsTime> = (0..14)
+        .map(|d| GtfsTime::new_from_timestamp(today_noon.timestamp() + d * 86_400))
+        .collect();
+    for s in &dataset.services {
+        if s.start_date >= epoch_2000 && s.start_date <= s.end_date {
+            let start_noon = s.start_date.new_replacing_time(13 * 60 * 60 + 30 * 60);
+            for d in 0..7 {
+                candidate_days.push(GtfsTime::new_from_timestamp(
+                    start_noon.timestamp() + d * 86_400,
+                ));
+            }
+        }
+    }
+    candidate_days.sort();
+    candidate_days.dedup();
+
+    candidate_days
+        .into_iter()
+        .max_by_key(|day| {
+            dataset
+                .routes
+                .iter()
+                .filter(|r| dataset.route_active_on_day(r.route_id, day, Some(5 * 3600)))
+                .count()
+        })
+        .unwrap_or(today_noon)
 }
 
 fn navigate(dataset: &GtfsData, from: &LatLng, to: &LatLng) -> Vec<Solution> {
+    let start_time = default_start_time(dataset);
     let params = NavigationParams {
         from: from.clone(),
         to: to.clone(),
         max_changes: 4,
-        start_time: default_start_time(),
+        start_time: start_time.clone(),
         num_solutions_to_find: 3,
     };
     let solutions = RaptorNavigator::navigate_blocking(dataset, params);
-    validate_solutions(&solutions);
+    validate_solutions(&solutions, &start_time);
     solutions
 }
 
@@ -161,10 +333,9 @@ fn spawn_random_navigation(
     solutions
 }
 
-fn validate_solutions(solutions: &[Solution]) {
+fn validate_solutions(solutions: &[Solution], start_time: &GtfsTime) {
     for sol in solutions {
-        let last_time = default_start_time();
-        RaptorNavigator::validate_solution(sol, &last_time);
+        RaptorNavigator::validate_solution(sol, start_time);
     }
 }
 

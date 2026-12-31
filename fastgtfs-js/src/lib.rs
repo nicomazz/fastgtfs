@@ -1,6 +1,5 @@
 use std::sync::RwLock;
 
-use chrono::NaiveDate;
 use lazy_static::lazy_static;
 use log::trace;
 use wasm_bindgen::prelude::*;
@@ -115,8 +114,5 @@ fn navigate(dataset: &GtfsData, from: &LatLng, to: &LatLng) -> Vec<Solution> {
 }
 
 fn default_start_time() -> GtfsTime {
-    let start_timestamp = NaiveDate::from_ymd(2020, 8, 30)
-        .and_hms(13, 30, 00)
-        .timestamp();
-    GtfsTime::new_from_timestamp(start_timestamp)
+    GtfsTime::new_from_midnight(13 * 60 * 60 + 30 * 60)
 }

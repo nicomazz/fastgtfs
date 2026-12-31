@@ -106,7 +106,7 @@ impl Solution {
 
     pub fn start_time(&self) -> GtfsTime {
         if self.components.is_empty() {
-            return GtfsTime::new_from_midnight(self.navigation_start_time.since_midnight() as i64);
+            return self.navigation_start_time.clone();
         }
 
         let mut walk_time = 0;
@@ -116,18 +116,18 @@ impl Solution {
                     walk_time += RaptorNavigator::seconds_by_walk(w.distance);
                 }
                 SolutionComponent::Bus(bus) => {
-                    return GtfsTime::new_from_midnight(
-                        (bus.departure_time().since_midnight() - walk_time) as i64,
-                    );
+                    return self
+                        .navigation_start_time
+                        .new_replacing_time(bus.departure_seconds() - walk_time as i64);
                 }
             }
         }
-        // Only 1 walk path.
-        GtfsTime::new_from_midnight(self.navigation_start_time.since_midnight() as i64)
+        // Only walk paths.
+        self.navigation_start_time.clone()
     }
     pub fn end_time(&self) -> GtfsTime {
         if self.components.is_empty() {
-            return GtfsTime::new_from_midnight(self.navigation_start_time.since_midnight() as i64);
+            return self.navigation_start_time.clone();
         }
 
         let mut walk_time = 0;
@@ -137,17 +137,16 @@ impl Solution {
                     walk_time += RaptorNavigator::seconds_by_walk(w.distance);
                 }
                 SolutionComponent::Bus(bus) => {
-                    return GtfsTime::new_from_midnight(
-                        (bus.arrival_time().since_midnight() + walk_time) as i64,
-                    );
+                    return self
+                        .navigation_start_time
+                        .new_replacing_time(bus.arrival_seconds() + walk_time as i64);
                 }
             }
         }
 
         // Only walk paths.
-        GtfsTime::new_from_midnight(
-            (self.navigation_start_time.since_midnight() + walk_time) as i64,
-        )
+        self.navigation_start_time
+            .new_replacing_time(self.navigation_start_time.since_midnight() as i64 + walk_time as i64)
     }
     pub fn duration_seconds(&self) -> usize {
         self.start_time().distance(&self.end_time()) as usize
@@ -199,12 +198,28 @@ pub struct BusSolutionComponent {
 }
 
 impl BusSolutionComponent {
+    pub fn departure_seconds(&self) -> i64 {
+        self.trip.start_time + self.path.stop_times[self.from_inx].time
+    }
+
+    pub fn arrival_seconds(&self) -> i64 {
+        self.trip.start_time + self.path.stop_times[self.to_inx].time
+    }
+
+    pub fn departure_time_on(&self, day: &GtfsTime) -> GtfsTime {
+        day.new_replacing_time(self.departure_seconds())
+    }
+
+    pub fn arrival_time_on(&self, day: &GtfsTime) -> GtfsTime {
+        day.new_replacing_time(self.arrival_seconds())
+    }
+
     pub fn departure_time(&self) -> GtfsTime {
-        GtfsTime::new_from_midnight(self.trip.start_time + self.path.stop_times[self.from_inx].time)
+        GtfsTime::new_from_midnight(self.departure_seconds())
     }
 
     pub fn arrival_time(&self) -> GtfsTime {
-        GtfsTime::new_from_midnight(self.trip.start_time + self.path.stop_times[self.to_inx].time)
+        GtfsTime::new_from_midnight(self.arrival_seconds())
     }
 }
 

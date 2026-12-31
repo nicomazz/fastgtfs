@@ -117,7 +117,10 @@ impl BacktrackingInfo {
 }
 
 impl<'a> RaptorNavigator<'a> {
-    pub fn new(dataset: &GtfsData, on_solution_found: Option<SolutionCallback>) -> RaptorNavigator {
+    pub fn new(
+        dataset: &GtfsData,
+        on_solution_found: Option<SolutionCallback>,
+    ) -> RaptorNavigator<'_> {
         RaptorNavigator {
             dataset,
             start_stop: Default::default(),
@@ -257,7 +260,7 @@ impl<'a> RaptorNavigator<'a> {
 
             // pruning: if this can't improve the best solution, just continue
             if self.only_best && self.best_destination_time <= destination_time {
-                return;
+                continue;
             }
 
             let old_dest_stop_time = self.stop_time(to_stop_id, hop_att);
@@ -757,8 +760,9 @@ impl<'a> RaptorNavigator<'a> {
         let mut last_time = start_time.clone();
         for component in &sol.components {
             if let SolutionComponent::Bus(b) = component {
-                assert!(last_time <= b.departure_time(), "Wrong solution: {}", &sol);
-                last_time = b.arrival_time();
+                let dep = b.departure_time_on(&sol.navigation_start_time);
+                assert!(last_time <= dep, "Wrong solution: {}", &sol);
+                last_time = b.arrival_time_on(&sol.navigation_start_time);
             }
         }
     }

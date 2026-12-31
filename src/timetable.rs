@@ -33,7 +33,7 @@ impl TimeTable {
             .flat_map(|r| {
                 r.trips
                     .iter()
-                    .filter(|&&t| ds.get_trip(t).direction_id.parse::<i8>().unwrap() == direction)
+                    .filter(|&&t| ds.get_trip(t).direction_id.parse::<i8>().ok() == Some(direction))
                     .copied()
                     .collect_vec()
             })
@@ -146,16 +146,15 @@ impl TimeTableBuilder {
             for (ith, (prec, succ)) in stops.iter().zip(stops.iter().skip(1)).enumerate() {
                 let prec_node = Node {
                     stop_id: prec.stop_id,
-                    ith: *cnt.get(&prec.stop_id).unwrap_or_else(|| &0),
+                    ith: *cnt.get(&prec.stop_id).unwrap_or(&0),
                 };
+                self.inc_count(&mut cnt, prec.stop_id);
                 let succ_node = Node {
                     stop_id: succ.stop_id,
-                    ith: *cnt.get(&succ.stop_id).unwrap_or_else(|| &0),
+                    ith: *cnt.get(&succ.stop_id).unwrap_or(&0),
                 };
 
-                self.inc_count(&mut cnt, prec.stop_id);
-                self.add_arc(prec_node.clone(), succ_node.clone());
-                self.inc_count(&mut cnt, prec.stop_id);
+                self.add_arc(prec_node.clone(), succ_node);
                 self.update_start_point_len(prec_node, stops.len() - ith);
             }
             let last_stop_id = stops.last().unwrap().stop_id;
