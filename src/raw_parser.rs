@@ -344,18 +344,8 @@ impl RawParser {
             "Generating serialized data at path: {}",
             env::current_dir().unwrap().to_str().unwrap()
         );
-        fs::create_dir_all(DEFAULT_OUT_PATH).unwrap();
-        let path = self.paths.first().unwrap();
-        let destination_folder = &format!("{}/{}", path, out_folder);
-        if !Path::new(destination_folder).exists() {
-            println!("Creating output path!");
-            match fs::create_dir_all(destination_folder) {
-                Ok(_) => {}
-                Err(e) => {
-                    panic!("Can't create output folder {}, {}", destination_folder, e);
-                }
-            }
-        }
+        fs::create_dir_all(out_folder)
+            .unwrap_or_else(|e| panic!("Can't create output folder {}, {}", out_folder, e));
         println!("Creating serialized data in {}", out_folder);
         self.parse();
         let ds = std::mem::take(&mut self.dataset);
