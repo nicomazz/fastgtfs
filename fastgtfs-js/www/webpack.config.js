@@ -18,7 +18,6 @@ module.exports = {
             }
         ],
     },
-    devtool: 'inline-source-map',
     devServer: {
         static: path.resolve(__dirname, './dist')
     },
@@ -39,7 +38,6 @@ module.exports = {
     // Set mode:'development' to enable hot reloading
     mode: 'production',
     plugins: [
-        new webpack.HotModuleReplacementPlugin(),
         new CopyWebpackPlugin({
             patterns: [
                 {from: 'index.html', to: 'index.html'},

@@ -9,12 +9,25 @@
 </head>
 
 <body>
-<div id="root"></div>
-<!-- Async script executes immediately and must be after any DOM elements used in callback. -->
+<div id="root"><div style="padding:24px;font-family:sans-serif;">Loading fastgtfs-js...</div></div>
 <noscript>This page contains webassembly and javascript content, please enable
     javascript in your browser.
 </noscript>
-<script src="bundle.js"></script>
+<script>
+    window.addEventListener('error', function (e) {
+        var r = document.getElementById('root');
+        if (r && r.textContent && r.textContent.indexOf('Loading fastgtfs-js') !== -1) {
+            r.innerHTML = '<pre style="padding:24px;color:#b91c1c;white-space:pre-wrap;">Error: ' + (e.message || e.error) + '</pre>';
+        }
+    });
+    window.addEventListener('unhandledrejection', function (e) {
+        var r = document.getElementById('root');
+        if (r && r.textContent && r.textContent.indexOf('Loading fastgtfs-js') !== -1) {
+            r.innerHTML = '<pre style="padding:24px;color:#b91c1c;white-space:pre-wrap;">Error: ' + (e.reason && e.reason.stack ? e.reason.stack : e.reason) + '</pre>';
+        }
+    });
+</script>
+<script src="./bundle.js"></script>
 </body>
 
 <style>
