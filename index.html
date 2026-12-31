@@ -1,12 +1,22 @@
-<!doctype html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,shrink-to-fit=no"><title>fastgtfs-js demo</title></head><body>
-<div id=root><div style=padding:24px;font-family:sans-serif>Loading fastgtfs-js...</div></div>
-<noscript>This page contains webassembly and javascript content, please enable
-    javascript in your browser.
+<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,shrink-to-fit=no"><title>Orari ACTV — fastgtfs-js Demo</title><link rel=preconnect href=https://fonts.googleapis.com><link rel=preconnect href=https://fonts.gstatic.com crossorigin><link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel=stylesheet></head><body>
+<div id=root>
+    <div style=height:100%;display:flex;align-items:center;justify-content:center;background:#f5f7fa;font-family:Roboto,-apple-system,BlinkMacSystemFont,sans-serif>
+        <div style="text-align:center;padding:32px 40px;background:#fff;border-radius:12px;box-shadow:0 4px 20px rgba(25,118,210,.12);max-width:340px">
+            <div style="width:52px;height:52px;margin:0 auto 16px;border-radius:14px;background:#2196f3;display:flex;align-items:center;justify-content:center;color:#fff;font-size:26px;font-weight:700;box-shadow:0 3px 10px rgba(33,150,243,.35)">
+                🚌
+            </div>
+            <div style=font-size:18px;font-weight:700;color:#1976d2;margin-bottom:6px>Orari ACTV</div>
+            <div style=font-size:13px;color:#607d8b>Loading WebAssembly transit engine...</div>
+        </div>
+    </div>
+</div>
+<noscript>This page contains WebAssembly and JavaScript content, please enable
+    JavaScript in your browser.
 </noscript>
-<script>window.addEventListener(`error`,function(e){var t=document.getElementById(`root`);if(t&&t.textContent&&t.textContent.indexOf(`Loading fastgtfs-js`)!==-1)t.innerHTML=`<pre style="padding:24px;color:#b91c1c;white-space:pre-wrap;">Error: `+(e.message||e.error)+`</pre>`}),window.addEventListener(`unhandledrejection`,function(e){var t=document.getElementById(`root`);if(t&&t.textContent&&t.textContent.indexOf(`Loading fastgtfs-js`)!==-1)t.innerHTML=`<pre style="padding:24px;color:#b91c1c;white-space:pre-wrap;">Error: `+(e.reason&&e.reason.stack?e.reason.stack:e.reason)+`</pre>`});</script>
+<script>window.addEventListener(`error`,function(e){var n=document.getElementById(`root`);if(n&&n.textContent&&n.textContent.indexOf(`Loading WebAssembly`)!==-1)n.innerHTML=`<pre style="padding:24px;color:#b91c1c;white-space:pre-wrap;font-family:monospace;">Error: `+(e.message||e.error)+`</pre>`}),window.addEventListener(`unhandledrejection`,function(e){var n=document.getElementById(`root`);if(n&&n.textContent&&n.textContent.indexOf(`Loading WebAssembly`)!==-1)n.innerHTML=`<pre style="padding:24px;color:#b91c1c;white-space:pre-wrap;font-family:monospace;">Error: `+(e.reason&&e.reason.stack?e.reason.stack:e.reason)+`</pre>`});</script>
 <script src=./bundle.js></script>
 
 
-<style>#root,body,html{height:100%;margin:0;padding:0}</style>
+<style>#root,body,html{background-color:#f5f7fa;height:100%;width:100%;margin:0;padding:0;font-family:Roboto,-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;overflow:hidden}</style>
 
 </body></html>
