@@ -36,6 +36,10 @@ pub struct GtfsData {
     pub services: Vec<Service>,
     pub stop_times: Vec<StopTimes>,
     pub walk_times: Vec<StopWalkTime>,
+    /// Runtime live delays in seconds per trip (positive = late, negative = early).
+    /// Skipped during flexbuffer serialization to remain compatible with static datasets.
+    #[serde(skip)]
+    pub trip_delays: HashMap<TripId, i64>,
 }
 
 impl GtfsData {
@@ -78,6 +82,30 @@ impl GtfsData {
         &self.shapes[id]
     }
 
+    pub fn set_trip_delays(&mut self, delays: HashMap<TripId, i64>) {
+        self.trip_delays = delays;
+    }
+
+    pub fn set_trip_delay(&mut self, trip_id: TripId, delay_seconds: i64) {
+        if delay_seconds == 0 {
+            self.trip_delays.remove(&trip_id);
+        } else {
+            self.trip_delays.insert(trip_id, delay_seconds);
+        }
+    }
+
+    pub fn clear_trip_delays(&mut self) {
+        self.trip_delays.clear();
+    }
+
+    pub fn get_trip_delay(&self, trip_id: TripId) -> i64 {
+        *self.trip_delays.get(&trip_id).unwrap_or(&0)
+    }
+
+    pub fn get_effective_trip_start_time(&self, trip: &Trip) -> i64 {
+        trip.start_time + self.get_trip_delay(trip.trip_id)
+    }
+
     /// returns the first trip that has `stop` (with inx after `start_stop_inx`)
     /// after `min_time` (not in excluded_trips).
     pub fn trip_after_time(
@@ -112,14 +140,16 @@ impl GtfsData {
             .filter(|t| {
                 t.stop_times_id == stop_times_id
                     && self.is_trip_active_on_time(t, min_time, None)
-                    && t.start_time + trips_duration >= min_time.since_midnight() as i64
+                    && self.get_effective_trip_start_time(t) + trips_duration
+                        >= min_time.since_midnight() as i64
             })
             .find_map(|trip| {
+                let effective_start = self.get_effective_trip_start_time(trip);
                 // this returns the first for which the content is a Some result.
                 inxes_for_stop
                     .iter()
                     .filter(|&&inx| {
-                        stop_times[inx].time + trip.start_time > min_time.since_midnight() as i64
+                        stop_times[inx].time + effective_start > min_time.since_midnight() as i64
                     })
                     .map(|&inx| (trip, inx))
                     .next()
@@ -160,11 +190,13 @@ impl GtfsData {
         self.is_trip_active_on_time(trip, day, within_seconds)
     }
 
-    /// returns the number of seconds since midnight this trip departs and arrives.
+    /// returns the number of seconds since midnight this trip departs and arrives,
+    /// taking any live delay into account.
     pub fn get_trip_departure_arrival_times(&self, trip: &Trip) -> (i64, i64) {
         let stop_times = self.get_stop_times(trip.stop_times_id);
         let trip_duration = stop_times.stop_times.last().unwrap().time;
-        (trip.start_time, trip.start_time + trip_duration)
+        let effective_start = self.get_effective_trip_start_time(trip);
+        (effective_start, effective_start + trip_duration)
     }
     fn is_service_active_on_day(&self, service: &Service, day: &GtfsTime) -> bool {
         for exception in &service.exceptions {
@@ -178,7 +210,7 @@ impl GtfsData {
     }
 
     /// returns true if this trip is active within `[time, time + within_seconds]`,
-    /// taking care of the service exceptions, day of week, and post-midnight spillover.
+    /// taking care of the service exceptions, day of week, live delays, and post-midnight spillover.
     pub fn is_trip_active_on_time(
         &self,
         trip: &Trip,
@@ -195,10 +227,10 @@ impl GtfsData {
         let seconds_in_day = 24 * 60 * 60;
         let within_seconds = within_seconds.unwrap_or(seconds_in_day);
         let target_time = time.since_midnight() as i64;
-        let (_, arrival_time) = self.get_trip_departure_arrival_times(trip);
+        let (effective_start, arrival_time) = self.get_trip_departure_arrival_times(trip);
         let service = self.get_service(service_id);
 
-        if trip.start_time <= target_time + within_seconds
+        if effective_start <= target_time + within_seconds
             && arrival_time >= target_time
             && self.is_service_active_on_day(service, time)
         {
@@ -208,7 +240,7 @@ impl GtfsData {
         // Handle GTFS trips running past midnight (>= 24:00:00) from the previous service day.
         if arrival_time >= seconds_in_day {
             let prev_target = target_time + seconds_in_day;
-            if trip.start_time <= prev_target + within_seconds && arrival_time >= prev_target {
+            if effective_start <= prev_target + within_seconds && arrival_time >= prev_target {
                 let prev_day = GtfsTime::new_from_timestamp(time.timestamp() - seconds_in_day);
                 if self.is_service_active_on_day(service, &prev_day) {
                     return true;
@@ -333,9 +365,10 @@ impl GtfsData {
         within_sec: i64,
     ) -> Option<(TripId, StopIndex)> {
         let stop_times = &self.get_stop_times(trip.stop_times_id).stop_times;
+        let effective_start = self.get_effective_trip_start_time(trip);
         let upper_time = GtfsTime::new_from_timestamp(date.timestamp + within_sec);
         for &inx in stop_indexes {
-            let time = date.new_replacing_time(stop_times[inx].time + trip.start_time);
+            let time = date.new_replacing_time(stop_times[inx].time + effective_start);
             if date <= time && time <= upper_time {
                 return Some((trip.trip_id, inx));
             }
@@ -638,3 +671,130 @@ pub type TripId = usize;
 pub type StopId = usize;
 pub type StopTimesId = usize;
 pub type StopIndex = usize;
+
+#[cfg(test)]
+mod live_delay_tests {
+    use super::*;
+    use crate::navigator::RaptorNavigator;
+    use crate::navigator_models::{NavigationParams, SolutionComponent};
+
+    fn make_two_stop_dataset() -> GtfsData {
+        let mut ds = GtfsData::default();
+        ds.services.push(Service {
+            service_id: 0,
+            days: vec![true; 7],
+            start_date: GtfsTime::from_date("20260101"),
+            end_date: GtfsTime::from_date("20261231"),
+            exceptions: vec![],
+        });
+        let mut routes_set = BTreeSet::new();
+        routes_set.insert(0);
+        ds.stops.push(Stop {
+            stop_id: 0,
+            stop_name: "Stop A".to_string(),
+            stop_pos: LatLng { lat: 45.440, lng: 12.310 },
+            stop_timezone: "".to_string(),
+            routes: routes_set.clone(),
+        });
+        ds.stops.push(Stop {
+            stop_id: 1,
+            stop_name: "Stop B".to_string(),
+            stop_pos: LatLng { lat: 45.540, lng: 12.420 },
+            stop_timezone: "".to_string(),
+            routes: routes_set,
+        });
+        ds.walk_times.push(StopWalkTime { stop_id: 0, near_stops: vec![] });
+        ds.walk_times.push(StopWalkTime { stop_id: 1, near_stops: vec![] });
+        ds.shapes.push(Shape {
+            shape_id: 0,
+            points: vec![
+                LatLng { lat: 45.440, lng: 12.310 },
+                LatLng { lat: 45.540, lng: 12.420 },
+            ],
+        });
+        ds.stop_times.push(StopTimes {
+            stop_times_id: 0,
+            stop_times: vec![
+                StopTime { stop_id: 0, time: 0 },
+                StopTime { stop_id: 1, time: 600 }, // 10 min ride
+            ],
+        });
+        let mut route_st = BTreeSet::new();
+        route_st.insert(0);
+        ds.routes.push(Route {
+            route_id: 0,
+            route_short_name: "5E".to_string(),
+            route_long_name: "A - B".to_string(),
+            trips: vec![0],
+            dataset_index: 1,
+            stop_times: route_st,
+        });
+        // Scheduled 10:00:00 -> 10:10:00
+        ds.trips.push(Trip {
+            route_id: 0,
+            trip_id: 0,
+            shape_id: 0,
+            stop_times_id: 0,
+            service_id: Some(0),
+            start_time: 10 * 3600,
+            direction_id: "0".to_string(),
+            ..Default::default()
+        });
+        ds
+    }
+
+    #[test]
+    fn live_delay_shifts_active_window_and_trip_after_time() {
+        let mut ds = make_two_stop_dataset();
+        let day = GtfsTime::from_date("20261231");
+        let at_10_05 = day.new_replacing_time(10 * 3600 + 300);
+
+        // Without delay, the 10:00 trip already departed Stop A by 10:05.
+        assert!(ds
+            .trip_after_time(&[0], 0, &at_10_05, 0, 0, &HashSet::new())
+            .is_none());
+
+        // With a +10 min (+600s) live delay, it now departs Stop A at 10:10 -> catchable at 10:05!
+        ds.set_trip_delay(0, 600);
+        assert_eq!(
+            ds.get_trip_departure_arrival_times(ds.get_trip(0)),
+            (10 * 3600 + 600, 10 * 3600 + 1200)
+        );
+        let found = ds.trip_after_time(&[0], 0, &at_10_05, 0, 0, &HashSet::new());
+        assert_eq!(found.map(|(t, idx)| (t.trip_id, idx)), Some((0, 0)));
+
+        // At 10:15, without delay it would have finished at 10:10; with +600s delay it finishes at 10:20 -> still active!
+        let at_10_15 = day.new_replacing_time(10 * 3600 + 900);
+        assert!(ds.is_trip_id_active_on_time(0, &at_10_15, Some(1)));
+    }
+
+    #[test]
+    fn raptor_navigator_uses_live_delays() {
+        let mut ds = make_two_stop_dataset();
+        let day = GtfsTime::from_date("20261231");
+        let params = NavigationParams {
+            from: LatLng { lat: 45.440, lng: 12.310 },
+            to: LatLng { lat: 45.540, lng: 12.420 },
+            start_time: day.new_replacing_time(10 * 3600 + 300), // 10:05
+            max_changes: 1,
+            num_solutions_to_find: 1,
+        };
+
+        // Without delay, no trip departs after 10:05.
+        assert!(RaptorNavigator::navigate_blocking(&ds, params.clone()).is_empty());
+
+        // With +10 min delay, RAPTOR finds the delayed trip departing at 10:10 and arriving at 10:20.
+        ds.set_trip_delay(0, 600);
+        let solutions = RaptorNavigator::navigate_blocking(&ds, params);
+        assert_eq!(solutions.len(), 1);
+        let bus = solutions[0]
+            .components
+            .iter()
+            .find_map(|c| match c {
+                SolutionComponent::Bus(b) => Some(b),
+                _ => None,
+            })
+            .expect("expected bus component");
+        assert_eq!(bus.trip.start_time, 10 * 3600 + 600);
+    }
+}

@@ -163,6 +163,7 @@ mod gtfs_deserializer {
             services: services_t.join().unwrap(),
             stop_times: stop_times_t.join().unwrap(),
             walk_times: walk_times_t.join().unwrap(),
+            trip_delays: Default::default(),
         }
     }
 }
@@ -198,6 +199,7 @@ mod bytes_gtfs_deserializer {
             services: deserialize_bytes(unzipped.get("services").unwrap()),
             stop_times: deserialize_bytes(unzipped.get("stop_times").unwrap()),
             walk_times: deserialize_bytes(unzipped.get("walk_times").unwrap()),
+            trip_delays: HashMap::new(),
         }
     }
 
