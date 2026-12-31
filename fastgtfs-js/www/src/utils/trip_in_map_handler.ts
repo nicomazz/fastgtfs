@@ -1,59 +1,111 @@
-import H from '@here/maps-api-for-javascript';
+import L from 'leaflet';
 import * as wasm from 'fastgtfs-js';
-import { faBus } from '@fortawesome/free-solid-svg-icons';
-import { addShape, ease, getRandomColor, getRandomSVGColor, LatLng, toHPoint } from './map_utils';
+import { addShape, ease, LatLng } from './map_utils';
+import { getRouteColor } from './route_colors';
 import { getSecondsSinceMidnight, UPDATE_PERIOD } from './time_utils';
 
-
 export class TripHandler {
-    private pin: H.map.DomMarker;
+    private pin: L.Marker | null;
 
-    private readonly initialTime: number; // start time of the trip (seconds since midnight)
-
-    private polyline: H.map.Polyline;
+    private polyline: L.Polyline | null = null;
 
     private lastLocation: LatLng;
 
-    constructor(private trip_id: number, private map: H.Map) {
-        this.initialTime = Number(wasm.init_trip_position_in_real_time(trip_id));
+    private readonly routeName: string;
 
-        const shape = wasm.get_shape(trip_id);
+    private readonly headsign: string;
+
+    private readonly color: string;
+
+    private readonly shape: LatLng[];
+
+    constructor(private trip_id: number, private map: L.Map, showPath: boolean = false) {
+        wasm.init_trip_position_in_real_time(trip_id);
+
+        this.routeName = wasm.get_trip_name(this.trip_id);
+        this.headsign = wasm.get_trip_headsign(this.trip_id);
+        this.color = getRouteColor(this.routeName);
+        this.shape = wasm.get_shape(trip_id) || [];
         this.lastLocation = this.getCurrentLocation();
-        console.log('Current location: ', this.lastLocation);
 
-        const color = getRandomColor();
-
-        this.pin = new H.map.Marker(this.lastLocation, {
+        this.pin = L.marker([this.lastLocation.lat, this.lastLocation.lng], {
             icon: this.createIcon(),
-            data: undefined
+        }).addTo(map);
+
+        this.pin.bindPopup(
+            `<div style="display:flex;align-items:center;gap:8px;min-width:140px;">
+                <span style="background:${this.color};color:#fff;font-weight:700;font-size:12px;padding:2px 8px;border-radius:6px;">${this.routeName}</span>
+                <div>
+                    <div style="font-weight:600;font-size:13px;color:#1e293b;">${this.headsign || 'ACTV Service'}</div>
+                    <div style="font-size:11px;color:#64748b;">Simulated real-time vehicle</div>
+                </div>
+            </div>`
+        );
+
+        this.pin.on('popupopen', () => {
+            if (!this.polyline && this.shape.length >= 2) {
+                this.polyline = addShape(this.shape, this.map, this.color, {
+                    weight: 4,
+                    opacity: 0.75,
+                });
+            }
         });
 
-        map.addObject(this.pin);
-        this.polyline = addShape(shape, this.map);
-      
+        this.pin.on('popupclose', () => {
+            if (this.polyline && !this.alwaysShowPath) {
+                this.polyline.remove();
+                this.polyline = null;
+            }
+        });
+
+        this.alwaysShowPath = showPath;
+        if (showPath && this.shape.length >= 2) {
+            this.polyline = addShape(this.shape, this.map, this.color, {
+                weight: 3,
+                opacity: 0.4,
+            });
+        }
     }
 
-    createSvgWithBusNumber(busNumber: string) {
-        const bus = faBus.icon;
+    private alwaysShowPath: boolean;
+
+    setShowPath(show: boolean) {
+        this.alwaysShowPath = show;
+        if (show) {
+            if (!this.polyline && this.shape.length >= 2) {
+                this.polyline = addShape(this.shape, this.map, this.color, {
+                    weight: 3,
+                    opacity: 0.4,
+                });
+            }
+        } else if (this.polyline) {
+            this.polyline.remove();
+            this.polyline = null;
+        }
     }
 
-    createIcon() {
-        const bus = faBus.icon;
-        const svg = `<svg width="24" height="24" xmlns="http://www.w3.org/2000/svg" class="svg-icon" viewBox="0 0 24 24"><g stroke="#000"><path d="M22.875 6H22.5V3.75C22.5 1.65 17.85 0 12 0S1.5 1.65 1.5 3.75V6h-.375A1.125 1.125 0 0 0 0 7.125v3.75A1.125 1.125 0 0 0 1.125 12H1.5v7.5A1.5 1.5 0 0 0 3 21v1.5A1.5 1.5 0 0 0 4.5 24H6a1.5 1.5 0 0 0 1.5-1.5V21h9v1.5A1.5 1.5 0 0 0 18 24h1.5a1.5 1.5 0 0 0 1.5-1.5V21h.3c.75 0 1.2-.6 1.2-1.2V12h.375A1.125 1.125 0 0 0 24 10.875v-3.75A1.125 1.125 0 0 0 22.875 6zM5.25 18.75a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zM6 13.5A1.5 1.5 0 0 1 4.5 12V6A1.5 1.5 0 0 1 6 4.5h12A1.5 1.5 0 0 1 19.5 6v6a1.5 1.5 0 0 1-1.5 1.5H6zm12.75 5.25a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z" stroke-width=".047" fill="FILLL"/><text xml:space="preserve" font-family="Noto Sans JP" font-size="8" y="11.656" x="4.143" stroke-width="0" fill="FILLL">TEXTT</text></g></svg>`;
-        const finalSvg = svg.replace('FILLL', getRandomSVGColor()).replace('TEXTT', wasm.get_trip_name(this.trip_id));
-        const busIcon = new H.map.Icon(
-            finalSvg
-        );
-        return busIcon;
+    createIcon(): L.DivIcon {
+        const safeLabel = this.routeName.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        return L.divIcon({
+            className: 'bus-marker-icon',
+            html: `<div class="bus-marker-pill" style="background:${this.color};">${safeLabel}</div>`,
+            iconSize: [34, 22],
+            iconAnchor: [17, 11],
+        });
     }
 
     removeFromMap() {
-        this.map.removeObject(this.pin);
-        this.map.removeObject(this.polyline);
+        if (this.pin) {
+            this.pin.remove();
+        }
+        if (this.polyline) {
+            this.polyline.remove();
+        }
+        wasm.delete_trip_position_in_real_time(this.trip_id);
         this.polyline = null;
         this.pin = null;
     }
-    
+
     getCurrentLocation(currentSecondsSinceMidnight: number = getSecondsSinceMidnight()): LatLng {
         const newPosition = wasm.get_trip_position(this.trip_id, currentSecondsSinceMidnight);
         return new LatLng(newPosition.lat, newPosition.lng);
@@ -62,7 +114,8 @@ export class TripHandler {
     updateMarkerLocation(currentSecondsSinceMidnight: number) {
         const newLocation = this.getCurrentLocation(currentSecondsSinceMidnight);
         ease(this.lastLocation, newLocation, UPDATE_PERIOD, (pos: LatLng) => {
-            this.pin.setGeometry(toHPoint(pos));
+            if (!this.pin) return;
+            this.pin.setLatLng([pos.lat, pos.lng]);
         });
         this.lastLocation = newLocation;
     }

@@ -32,7 +32,7 @@ extern "C" {
 #[wasm_bindgen]
 pub async fn download_and_parse(file_url: String) {
     set_panic_hook();
-    log::set_logger(&DEFAULT_LOGGER).unwrap();
+    let _ = log::set_logger(&DEFAULT_LOGGER);
     log::set_max_level(log::LevelFilter::Trace);
 
     trace!("downloading and parsing data");
@@ -67,6 +67,51 @@ pub fn get_trip_name(trip_id: usize) -> String {
 }
 
 #[wasm_bindgen]
+pub fn get_trip_headsign(trip_id: usize) -> String {
+    let dataset = GTFS_DATASET.read().unwrap();
+    let trip = dataset.get_trip(trip_id);
+    if !trip.trip_headsign.is_empty() {
+        trip.trip_headsign.clone()
+    } else {
+        dataset.get_route(trip.route_id).route_long_name.clone()
+    }
+}
+
+#[wasm_bindgen]
+pub fn get_stop_name(stop_id: usize) -> String {
+    let dataset = GTFS_DATASET.read().unwrap();
+    if stop_id < dataset.stops.len() {
+        dataset.get_stop(stop_id).stop_name.clone()
+    } else {
+        String::new()
+    }
+}
+
+#[derive(serde::Serialize)]
+struct StopSummary {
+    id: usize,
+    name: String,
+    lat: f64,
+    lng: f64,
+}
+
+#[wasm_bindgen]
+pub fn get_all_stops() -> JsValue {
+    let dataset = GTFS_DATASET.read().unwrap();
+    let stops: Vec<StopSummary> = dataset
+        .stops
+        .iter()
+        .map(|s| StopSummary {
+            id: s.stop_id,
+            name: s.stop_name.clone(),
+            lat: s.stop_pos.lat,
+            lng: s.stop_pos.lng,
+        })
+        .collect();
+    JsValue::from_serde(&stops).unwrap()
+}
+
+#[wasm_bindgen]
 pub fn try_navigate() -> JsValue {
     trace!("Starting navigation from venice to nave de vero");
 
@@ -85,6 +130,17 @@ pub fn try_navigate() -> JsValue {
 
 #[wasm_bindgen]
 pub fn get_solutions(from_lat: f64, from_lng: f64, to_lat: f64, to_lng: f64) -> JsValue {
+    get_solutions_at_time(from_lat, from_lng, to_lat, to_lng, 13 * 60 * 60 + 30 * 60)
+}
+
+#[wasm_bindgen]
+pub fn get_solutions_at_time(
+    from_lat: f64,
+    from_lng: f64,
+    to_lat: f64,
+    to_lng: f64,
+    seconds_since_midnight: i64,
+) -> JsValue {
     let dataset = GTFS_DATASET.read().unwrap();
 
     let from = LatLng {
@@ -96,23 +152,24 @@ pub fn get_solutions(from_lat: f64, from_lng: f64, to_lat: f64, to_lng: f64) -> 
         lng: to_lng,
     };
 
-    trace!("Starting navigation");
-    let solutions = navigate(&dataset, &from, &to);
+    trace!("Starting navigation at {}s", seconds_since_midnight);
+    let solutions = navigate_at(&dataset, &from, &to, seconds_since_midnight);
     trace!("Found {} solutions", solutions.len());
     JsValue::from_serde(&solutions).unwrap()
 }
 
-fn navigate(dataset: &GtfsData, from: &LatLng, to: &LatLng) -> Vec<Solution> {
+fn navigate_at(
+    dataset: &GtfsData,
+    from: &LatLng,
+    to: &LatLng,
+    seconds_since_midnight: i64,
+) -> Vec<Solution> {
     let params = NavigationParams {
         from: from.clone(),
         to: to.clone(),
         max_changes: 4,
-        start_time: default_start_time(),
-        num_solutions_to_find: 3,
+        start_time: GtfsTime::new_from_midnight(seconds_since_midnight),
+        num_solutions_to_find: 4,
     };
     RaptorNavigator::navigate_blocking(&dataset, params)
-}
-
-fn default_start_time() -> GtfsTime {
-    GtfsTime::new_from_midnight(13 * 60 * 60 + 30 * 60)
 }

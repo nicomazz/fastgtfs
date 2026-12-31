@@ -1,39 +1,20 @@
-import H from '@here/maps-api-for-javascript';
+import L from 'leaflet';
 
-export function addShape(shape: LatLng[], map: H.Map, color: string = getRandomColor()): H.map.Polyline {
-    const lineString = new H.geo.LineString();
-
-    shape.forEach((p) => lineString.pushPoint(toHPoint(p)));
-
-    const polyline = new H.map.Polyline(lineString, {
-        data: undefined,
-        style: {
-            lineWidth: 4,
-            fillColor: color,
-        },
-    });
-    console.log('Adding polyline to map: ', polyline);
-    map.addObject(polyline);
-    return polyline;
-}
-
-export function getRandomColor(): string {
-    const letters = '0123456789ABCDEF';
-    let color = '#';
-    for (let i = 0; i < 6; i++) {
-        color += letters[Math.floor(Math.random() * 16)];
-    }
-    return color;
-}
-
-export function getRandomSVGColor(): string {
-    const color: number[] = [];
-    for (let i = 0; i < 3; i++) {
-        color.push(Math.floor(Math.random() * 255));
-    }
-    const c = `rgb(${color.join(',')})`;
-    console.log('color: ', c);
-    return c;
+export function addShape(
+    shape: LatLng[],
+    map: L.Map,
+    color: string = '#2196F3',
+    options?: L.PolylineOptions
+): L.Polyline {
+    const latLngs: L.LatLngExpression[] = shape.map((p) => [p.lat, p.lng]);
+    return L.polyline(latLngs, {
+        color,
+        weight: 5,
+        opacity: 0.9,
+        lineCap: 'round',
+        lineJoin: 'round',
+        ...options,
+    }).addTo(map);
 }
 
 export function ease(from: LatLng, to: LatLng, duration: number, onStep: (pos: LatLng) => void) {
@@ -66,8 +47,4 @@ export function ease(from: LatLng, to: LatLng, duration: number, onStep: (pos: L
 
 export class LatLng {
     constructor(readonly lat: number, readonly lng: number) {}
-}
-
-export function toHPoint(pos: LatLng): H.geo.Point {
-    return new H.geo.Point(pos.lat, pos.lng);
 }

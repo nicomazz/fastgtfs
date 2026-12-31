@@ -1,4 +1,79 @@
-.App {
-    margin: 1rem;
-    font-family: Arial, Helvetica, sans-serif;
+.bus-marker-icon {
+    background: transparent;
+    border: none;
+}
+
+.bus-marker-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 28px;
+    height: 22px;
+    padding: 0 7px;
+    border-radius: 11px;
+    color: #ffffff;
+    font-family: 'Roboto', sans-serif;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.2px;
+    border: 2px solid #ffffff;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+    white-space: nowrap;
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+    cursor: pointer;
+}
+
+.bus-marker-pill:hover {
+    transform: scale(1.14);
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.4);
+}
+
+.nav-pin-icon {
+    background: transparent;
+    border: none;
+}
+
+.nav-pin-badge {
+    width: 28px;
+    height: 28px;
+    border-radius: 50% 50% 50% 0;
+    transform: rotate(-45deg);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 2px solid #ffffff;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+.nav-pin-badge span {
+    transform: rotate(45deg);
+    color: #ffffff;
+    font-family: 'Roboto', sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.leaflet-popup-content-wrapper {
+    border-radius: 10px !important;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18) !important;
+    font-family: 'Roboto', sans-serif !important;
+}
+
+.leaflet-popup-content {
+    margin: 10px 12px !important;
+}
+
+/* Subtle scrollbar for sidebar */
+::-webkit-scrollbar {
+    width: 6px;
+}
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+::-webkit-scrollbar-thumb {
+    background: rgba(25, 118, 210, 0.22);
+    border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+    background: rgba(25, 118, 210, 0.4);
 }
