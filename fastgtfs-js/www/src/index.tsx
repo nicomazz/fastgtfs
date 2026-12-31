@@ -1,7 +1,14 @@
-import ReactDOM from 'react-dom';
 import React from 'react';
+import ReactDOM from 'react-dom';
+import { CssBaseline, ThemeProvider } from '@mui/material';
+import './App.css';
+import theme from './theme';
 import MainScreen from './main_screen';
 
-console.log('Rendering app.');
-
-ReactDOM.render(<MainScreen />, document.getElementById('root'));
+ReactDOM.render(
+    <ThemeProvider theme={theme}>
+        <CssBaseline />
+        <MainScreen />
+    </ThemeProvider>,
+    document.getElementById('root')
+);

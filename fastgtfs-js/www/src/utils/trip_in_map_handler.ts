@@ -1,38 +1,96 @@
 import L from 'leaflet';
 import * as wasm from 'fastgtfs-js';
-import { addShape, ease, getRandomSVGColor, LatLng } from './map_utils';
+import { addShape, ease, LatLng } from './map_utils';
+import { getRouteColor } from './route_colors';
 import { getSecondsSinceMidnight, UPDATE_PERIOD } from './time_utils';
 
 export class TripHandler {
     private pin: L.Marker | null;
 
-    private readonly initialTime: number; // start time of the trip (seconds since midnight)
-
-    private polyline: L.Polyline | null;
+    private polyline: L.Polyline | null = null;
 
     private lastLocation: LatLng;
 
-    constructor(private trip_id: number, private map: L.Map) {
-        this.initialTime = Number(wasm.init_trip_position_in_real_time(trip_id));
+    private readonly routeName: string;
 
-        const shape = wasm.get_shape(trip_id);
+    private readonly headsign: string;
+
+    private readonly color: string;
+
+    private readonly shape: LatLng[];
+
+    constructor(private trip_id: number, private map: L.Map, showPath: boolean = false) {
+        wasm.init_trip_position_in_real_time(trip_id);
+
+        this.routeName = wasm.get_trip_name(this.trip_id);
+        this.headsign = wasm.get_trip_headsign(this.trip_id);
+        this.color = getRouteColor(this.routeName);
+        this.shape = wasm.get_shape(trip_id) || [];
         this.lastLocation = this.getCurrentLocation();
 
         this.pin = L.marker([this.lastLocation.lat, this.lastLocation.lng], {
             icon: this.createIcon(),
         }).addTo(map);
 
-        this.polyline = shape.length >= 2 ? addShape(shape, this.map) : null;
+        this.pin.bindPopup(
+            `<div style="display:flex;align-items:center;gap:8px;min-width:140px;">
+                <span style="background:${this.color};color:#fff;font-weight:700;font-size:12px;padding:2px 8px;border-radius:6px;">${this.routeName}</span>
+                <div>
+                    <div style="font-weight:600;font-size:13px;color:#1e293b;">${this.headsign || 'ACTV Service'}</div>
+                    <div style="font-size:11px;color:#64748b;">Simulated real-time vehicle</div>
+                </div>
+            </div>`
+        );
+
+        this.pin.on('popupopen', () => {
+            if (!this.polyline && this.shape.length >= 2) {
+                this.polyline = addShape(this.shape, this.map, this.color, {
+                    weight: 4,
+                    opacity: 0.75,
+                });
+            }
+        });
+
+        this.pin.on('popupclose', () => {
+            if (this.polyline && !this.alwaysShowPath) {
+                this.polyline.remove();
+                this.polyline = null;
+            }
+        });
+
+        this.alwaysShowPath = showPath;
+        if (showPath && this.shape.length >= 2) {
+            this.polyline = addShape(this.shape, this.map, this.color, {
+                weight: 3,
+                opacity: 0.4,
+            });
+        }
+    }
+
+    private alwaysShowPath: boolean;
+
+    setShowPath(show: boolean) {
+        this.alwaysShowPath = show;
+        if (show) {
+            if (!this.polyline && this.shape.length >= 2) {
+                this.polyline = addShape(this.shape, this.map, this.color, {
+                    weight: 3,
+                    opacity: 0.4,
+                });
+            }
+        } else if (this.polyline) {
+            this.polyline.remove();
+            this.polyline = null;
+        }
     }
 
     createIcon(): L.DivIcon {
-        const color = getRandomSVGColor();
-        const label = wasm.get_trip_name(this.trip_id);
+        const safeLabel = this.routeName.replace(/</g, '&lt;').replace(/>/g, '&gt;');
         return L.divIcon({
             className: 'bus-marker-icon',
-            html: `<div style="background:${color};color:#fff;font:bold 11px sans-serif;padding:2px 5px;border-radius:10px;border:1.5px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,0.4);white-space:nowrap;">${label}</div>`,
-            iconSize: [30, 20],
-            iconAnchor: [15, 10],
+            html: `<div class="bus-marker-pill" style="background:${this.color};">${safeLabel}</div>`,
+            iconSize: [34, 22],
+            iconAnchor: [17, 11],
         });
     }
 
