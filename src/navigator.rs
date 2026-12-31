@@ -390,7 +390,9 @@ impl<'a> RaptorNavigator<'a> {
                 let curr_trip = self.dataset.get_trip(trip_id);
                 let prec_best = self.best_stop_time(curr_stop_id);
 
-                curr_time = self.new_time(curr_stop_time.offset_with_trip(curr_trip.start_time));
+                curr_time = self.new_time(
+                    curr_stop_time.offset_with_trip(self.dataset.get_effective_trip_start_time(curr_trip)),
+                );
 
                 if self.only_best && self.best_destination_time < curr_time {
                     // this solution can't improve the best one.
@@ -447,12 +449,15 @@ impl<'a> RaptorNavigator<'a> {
                 // this means that it was for us impossible to get into a bus in curr_stop_inx,
                 // this because self.dataset.trip_after_time scans in increasing stop index.
                 let trip_stop_inx = max(curr_stop_inx, new_trip_stop_inx);
-                let arriving_time_new_trip =
-                    self.new_time(new_trip.start_time + stop_times[trip_stop_inx].time);
+                let arriving_time_new_trip = self.new_time(
+                    self.dataset.get_effective_trip_start_time(new_trip)
+                        + stop_times[trip_stop_inx].time,
+                );
                 let arriving_time_old_trip = match trip {
                     None => GtfsTime::new_infinite(),
                     Some(trip) => self.new_time(
-                        self.dataset.get_trip(trip).start_time + stop_times[curr_stop_inx].time,
+                        self.dataset.get_effective_trip_start_time(self.dataset.get_trip(trip))
+                            + stop_times[curr_stop_inx].time,
                     ),
                 };
 
@@ -670,7 +675,9 @@ impl<'a> RaptorNavigator<'a> {
             }
 
             let prec_trip_id = backtrack_info.trip_id.unwrap();
-            let prec_trip = self.dataset.get_trip(prec_trip_id);
+            let prec_trip_raw = self.dataset.get_trip(prec_trip_id);
+            let mut prec_trip = prec_trip_raw.clone();
+            prec_trip.start_time = self.dataset.get_effective_trip_start_time(prec_trip_raw);
             let prec_route_id = backtrack_info.route_id.unwrap();
             let prec_route = self.dataset.get_route(prec_route_id);
             let path = self.dataset.get_stop_times(prec_trip.stop_times_id);
@@ -683,7 +690,7 @@ impl<'a> RaptorNavigator<'a> {
             solution.add_bus_path(
                 att_stop,
                 prec_route,
-                prec_trip,
+                &prec_trip,
                 path,
                 backtrack_info.from_stop_inx.unwrap(),
                 backtrack_info.to_stop_index.unwrap(),
@@ -728,7 +735,7 @@ impl<'a> RaptorNavigator<'a> {
                     r.route_id,
                     ds.get_trips_active_on_date_within_hours(r.route_id, &time, 5)
                         .into_iter()
-                        .sorted_by_key(|&t_id| ds.get_trip(t_id).start_time)
+                        .sorted_by_key(|&t_id| ds.get_effective_trip_start_time(ds.get_trip(t_id)))
                         .collect::<Vec<TripId>>(),
                 )
             })

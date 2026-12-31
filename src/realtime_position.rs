@@ -22,6 +22,15 @@ impl TripRealTimePositionData {
     }
 
     pub fn get_position(&self, seconds_since_midnight: i64) -> LatLng {
+        self.get_position_with_delay(seconds_since_midnight, 0)
+    }
+
+    pub fn get_position_with_delay(
+        &self,
+        seconds_since_midnight: i64,
+        delay_seconds: i64,
+    ) -> LatLng {
+        let seconds_since_midnight = seconds_since_midnight - delay_seconds;
         let points = &self.shape.points;
         if points.is_empty() {
             return LatLng::default();
