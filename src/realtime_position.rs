@@ -17,42 +17,46 @@ impl TripRealTimePositionData {
             time_at_shape_point_seconds: calculate_time_at_each_path_point(ds, trip_id),
         }
     }
+    pub fn trip_id(&self) -> TripId {
+        self.trip_id
+    }
+
     pub fn get_position(&self, seconds_since_midnight: i64) -> LatLng {
         let points = &self.shape.points;
+        if points.is_empty() {
+            return LatLng::default();
+        }
+        if seconds_since_midnight <= self.time_at_shape_point_seconds[0] {
+            return points[0].clone();
+        }
+
         let start_point = match self
             .time_at_shape_point_seconds
             .binary_search(&seconds_since_midnight)
         {
             Ok(exact) => exact,
-            Err(next) => {
-                if next == 0 {
-                    next
-                } else {
-                    next - 1
-                }
-            }
+            Err(next) => next.saturating_sub(1),
         };
 
-        if start_point == 0 {
-            return points[0].clone();
-        }
-        if start_point == points.len() - 1 {
+        if start_point >= points.len() - 1 {
             return points.last().unwrap().clone();
         }
-        assert!(start_point < points.len() - 1);
+
         let att = &points[start_point];
         let succ = &points[start_point + 1];
 
         // seconds after the initial_point
         let att_time = seconds_since_midnight - self.time_at_shape_point_seconds[start_point];
-        let delta_time_ = self.time_at_shape_point_seconds[start_point + 1]
-            - self.time_at_shape_point_seconds[start_point]
-            + 1;
+        let delta_time = self.time_at_shape_point_seconds[start_point + 1]
+            - self.time_at_shape_point_seconds[start_point];
+        if delta_time <= 0 {
+            return att.clone();
+        }
 
         let dx = succ.lat - att.lat;
         let dy = succ.lng - att.lng;
 
-        let percent = att_time as f64 / delta_time_ as f64;
+        let percent = (att_time as f64 / delta_time as f64).clamp(0.0, 1.0);
 
         LatLng {
             lat: att.lat + dx * percent,
@@ -143,12 +147,22 @@ fn calculate_time_at_each_path_point(ds: &GtfsData, trip_id: TripId) -> Vec<i64>
         prec_stop_inx_in_shape = stop_inx_in_shape;
         prec_time = next_time;
     }
+
+    // Preserve monotonicity for any trailing shape points past the last stop.
+    while shape_inx < points.len() {
+        time_at_shape_point[shape_inx] = prec_time;
+        shape_inx += 1;
+    }
+
     time_at_shape_point
 }
 
 fn nearest_point_index(points: &[LatLng], target: &LatLng, start_from: usize) -> usize {
+    if start_from >= points.len() {
+        return points.len().saturating_sub(1);
+    }
     let mut best_dist = u64::MAX;
-    let mut best_inx = start_from;
+    let mut best_inx = 0;
     for (i, p) in points.iter().skip(start_from).enumerate() {
         let d = p.distance_meters(target);
         if d < best_dist {
