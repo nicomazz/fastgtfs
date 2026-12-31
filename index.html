@@ -1,30 +1,12 @@
-<!DOCTYPE html>
-<html>
-
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport"
-          content="width=device-width, initial-scale=1, shrink-to-fit=no">
-    <title>fastgtfs-js demo</title>
-    <script src="https://polyfill.io/v3/polyfill.min.js?features=default"></script>
-</head>
-
-<body>
-<div id="root"></div>
-<!-- Async script executes immediately and must be after any DOM elements used in callback. -->
+<!doctype html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,shrink-to-fit=no"><title>fastgtfs-js demo</title></head><body>
+<div id=root><div style=padding:24px;font-family:sans-serif>Loading fastgtfs-js...</div></div>
 <noscript>This page contains webassembly and javascript content, please enable
     javascript in your browser.
 </noscript>
-<script src="bundle.js"></script>
-</body>
+<script>window.addEventListener(`error`,function(e){var t=document.getElementById(`root`);if(t&&t.textContent&&t.textContent.indexOf(`Loading fastgtfs-js`)!==-1)t.innerHTML=`<pre style="padding:24px;color:#b91c1c;white-space:pre-wrap;">Error: `+(e.message||e.error)+`</pre>`}),window.addEventListener(`unhandledrejection`,function(e){var t=document.getElementById(`root`);if(t&&t.textContent&&t.textContent.indexOf(`Loading fastgtfs-js`)!==-1)t.innerHTML=`<pre style="padding:24px;color:#b91c1c;white-space:pre-wrap;">Error: `+(e.reason&&e.reason.stack?e.reason.stack:e.reason)+`</pre>`});</script>
+<script src=./bundle.js></script>
 
-<style>
-    html,
-    body,
-    #root {
-        height: 100%;
-        margin: 0;
-        padding: 0;
-    }
-</style>
-</html>
+
+<style>#root,body,html{height:100%;margin:0;padding:0}</style>
+
+</body></html>
